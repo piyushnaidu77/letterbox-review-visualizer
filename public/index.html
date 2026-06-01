@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Letterboxd Explorer - Neo4j Graph Visualization</title>
+  <script src="assets/js/d3.v7.min.js" defer></script>
+  <script src="assets/js/graph.js" defer></script>
+  <link rel="stylesheet" href="assets/css/styles.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+  <!-- Header Bar -->
+  <header class="header-bar">
+    <div class="logo">
+      <i class="fas fa-film"></i>
+      <span>Letterboxd Explorer</span>
+    </div>
+    <div class="query-controls">
+      <select id="preset-queries">
+        <option value="">-- Select a preset query --</option>
+        <optgroup label="Movies by Genre">
+          <option value="MATCH (m:Movie) WHERE m.genre CONTAINS 'Action' RETURN m LIMIT 200">Action Movies</option>
+          <option value="MATCH (m:Movie) WHERE m.genre CONTAINS 'Horror' RETURN m LIMIT 200">Horror Movies</option>
+        </optgroup>
+        <optgroup label="User Activity">
+          <option value="MATCH (u:User {username: 'kurstboy'})-[r1:WATCHED]->(m:Movie)-[r2:HAS_REVIEW]->(r:Review) WHERE r.username = u.username RETURN m, r1, u, r2, r LIMIT 200">All Reviews by kurstboy</option>
+          <option value="MATCH (u:User {username: 'russman'})-[r1:OWNS]->(l:List)-[r2:CONTAINS]->(m:Movie {title: '2001: A Space Odyssey'}) RETURN u, r1, l, r2, m LIMIT 200">russman's Lists with 2001: A Space Odyssey</option>
+        </optgroup>
+        <optgroup label="Lists">
+          <option value="MATCH (u:User)-[o:OWNS]->(l:List) RETURN u, o, l LIMIT 200">Users and Their Lists</option>
+          <option value="MATCH (u:User {username: 'kurstboy'})-[r1:OWNS]->(l:List)-[r2:CONTAINS]->(m:Movie) RETURN u, r1, l, r2, m LIMIT 200">All Movies in kurstboy's Lists</option>
+          <option value="MATCH (l:List {listid: 'screeningnotes-comic-books-superheroes'})-[r1:CONTAINS]->(m:Movie) OPTIONAL MATCH (m)<-[w:WATCHED]-(u:User) WITH l, r1, m, AVG(w.rating) AS avgRating RETURN l, r1, m, avgRating LIMIT 200">Comic Books and Superheroes List (with Avg Ratings)</option>
+        </optgroup>
+        <optgroup label="Shared Interests">
+          <option value="MATCH (m1:Movie {title: 'Cars'})<-[r1:WATCHED]-(u:User)-[r2:WATCHED]->(m2:Movie {title: 'Inception'}) RETURN u, r1, m1, r2, m2 LIMIT 200">Users Who've Seen Cars AND Inception</option>
+          <option value="MATCH (u:User)-[w:WATCHED]->(m:Movie)<-[w2:WATCHED]-(u2:User) WHERE u <> u2 RETURN u, w, m, w2, u2 LIMIT 200">Users with Common Movies</option>
+        </optgroup>
+        <optgroup label="Reviews and Ratings">
+          <option value="MATCH (m:Movie)-[hr:HAS_REVIEW]->(r:Review) RETURN m, hr, r LIMIT 200">Movies with Reviews</option>
+          <option value="MATCH (m:Movie)-[r1:HAS_REVIEW]->(r:Review) WHERE r.review =~ '(?i).*cringe.*' WITH m, collect({rel: r1, review: r}) AS reviews, count(r) AS cringeCount ORDER BY cringeCount DESC LIMIT 10 UNWIND reviews AS rev RETURN m, rev.rel AS r1, rev.review AS r, cringeCount">Top 10 Movies with 'cringe' Reviews</option>
+          <option value="MATCH (m:Movie)<-[w:WATCHED]-(u:User) WITH m, AVG(w.rating) AS avgRating, COUNT(u) AS ratingCount WHERE ratingCount >= 100 ORDER BY avgRating DESC LIMIT 10 RETURN m, avgRating">Top 10 Highest Rated Movies</option>
+          <option value="MATCH (m:Movie)<-[w:WATCHED]-(u:User) WITH m, AVG(w.rating) AS avgRating, COUNT(u) AS ratingCount WHERE avgRating > 0 AND ratingCount >= 100 ORDER BY avgRating ASC LIMIT 10 RETURN m, avgRating">Bottom 10 Worst Rated Movies</option>
+        </optgroup>
+        <optgroup label="Recommendations">
+          <option value="MATCH (target:Movie {title: 'Chungking Express'})<-[:CONTAINS]-(l:List)-[:CONTAINS]->(rec:Movie) WHERE rec.title <> 'Chungking Express' WITH rec, COUNT(DISTINCT l) AS sharedLists ORDER BY sharedLists DESC LIMIT 15 RETURN rec, sharedLists">If You Liked Chungking Express (Co-Listed Movies)</option>
+        </optgroup>
+      </select>
+      <input name="cypher-query" placeholder="Enter Cypher Query or select preset..." id="cypher-query"
+        value="">
+      <button id="query-btn"><i class="fas fa-play"></i> Run</button>
+      <button id="clear-btn"><i class="fas fa-trash"></i> Clear</button>
+    </div>
+  </header>
+
+  <!-- Loading Indicator -->
+  <div id="loading" class="loading hidden">
+    <div class="spinner"></div>
+    <span>Querying database...</span>
+  </div>
+
+  <!-- Error Message -->
+  <div id="error-message" class="error-message hidden"></div>
+
+  <!-- Main Graph Container -->
+  <svg id="graph-svg"></svg>
+
+  <!-- Info Panel for Node Details -->
+  <div id="info-panel" class="info-panel hidden">
+    <button id="close-panel" class="close-btn"><i class="fas fa-times"></i></button>
+    <div id="panel-content"></div>
+  </div>
+
+  <!-- Legend -->
+  <div id="legend" class="legend">
+    <h4><i class="fas fa-palette"></i> Legend</h4>
+    <div class="legend-item"><span class="legend-color movie"></span> Movie</div>
+    <div class="legend-item"><span class="legend-color user"></span> User</div>
+    <div class="legend-item"><span class="legend-color review"></span> Review</div>
+    <div class="legend-item"><span class="legend-color list"></span> List</div>
+  </div>
+
+  <!-- Stats Panel -->
+  <div id="stats-panel" class="stats-panel hidden">
+    <h4><i class="fas fa-chart-bar"></i> Query Results</h4>
+    <div id="stats-content"></div>
+  </div>
+
+  <!-- Tooltip -->
+  <div id="tooltip" class="tooltip hidden"></div>
+</body>
+</html>
+
